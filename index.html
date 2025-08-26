@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stickman Ball Battle with Shop</title>
+<style>
+  body { margin:0; overflow:hidden; background:#111; touch-action: none; font-family:sans-serif;}
+  canvas { display:block; margin:0 auto; background:#222;}
+  #joystick {
+    position:absolute;
+    bottom:20px;
+    left:20px;
+    width:100px;
+    height:100px;
+    border-radius:50%;
+    background: rgba(200,200,200,0.2);
+    touch-action:none;
+  }
+  #stick {
+    width:40px;
+    height:40px;
+    background:#888;
+    border-radius:50%;
+    position:absolute;
+    left:30px;
+    top:30px;
+  }
+  #controls {
+    position: absolute;
+    bottom: 20px;
+    right: 20px;
+    display: flex;
+    flex-direction: column;
+  }
+  button { font-size:16px; padding:10px 15px; margin:5px; border:none; border-radius:8px; background:#555; color:white; }
+  #shopOverlay {
+    position:absolute;
+    top:0; left:0;
+    width:100%; height:100%;
+    background: rgba(0,0,0,0.9);
+    display:none;
+    color:white;
+    text-align:center;
+    padding-top:50px;
+  }
+  #shopOverlay button { display:block; margin:10px auto; width:200px; }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas" width="600" height="400"></canvas>
+
+<div id="joystick">
+  <div id="stick"></div>
+</div>
+
+<div id="controls">
+  <button id="jumpBtn">Jump</button>
+  <button id="ultimateBtn">Tornado</button>
+  <button id="shopBtn">Shop</button>
+</div>
+
+<div id="shopOverlay">
+  <h2>SHOP</h2>
+  <p>Coins: <span id="coinDisplay">0</span></p>
+  <button onclick="buyUpgrade('fastBall',50)">Buy Fast Ball (50)</button>
+  <button onclick="buyUpgrade('doubleTornado',100)">Buy Double Tornado (100)</button>
+  <button onclick="buyUpgrade('bouncingBlast',75)">Buy Bouncing Ball (75)</button>
+  <button onclick="buyUpgrade('freezeShot',120)">Buy Freeze Shot (120)</button>
+  <button onclick="closeShop()">Close Shop</button>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const stickmanSize=40;
+const gravity=0.6;
+
+// Player
+let player = { x:100, y:canvas.height-stickmanSize-10, vx:0, vy:0, color:"blue", hp:100 };
+
+// Enemy
+let enemy = { x:canvas.width-100, y:canvas.height-stickmanSize-10, vx:0, vy:0, color:"red", hp:100, attackCooldown:0 };
+
+// Ball
+let ball = { x:0, y:0, radius:10, active:false, speedX:0, speedY:0, color:"white", spinning:false, bounce:0, owner:null };
+
+// Coins
+let coins = 0;
+
+// Upgrades
+let upgrades = { fastBall:false, doubleTornado:false, bouncingBlast:false, freezeShot:false };
+
+// Draw stickman
+function drawStickman(p){
+  ctx.fillStyle=p.color;
+  ctx.fillRect(p.x,p.y,10,stickmanSize);
+  ctx.beginPath();
+  ctx.arc(p.x+5,p.y-10,10,0,Math.PI*2);
+  ctx.fill();
+}
+
+// Draw ball
+function drawBall(){
+  if(!ball.active) return;
+  ctx.save();
+  if(ball.spinning){
+    ctx.fillStyle=ball.color;
+    for(let i=0;i<5;i++){
+      ctx.globalAlpha=0.2*(5-i);
+      ctx.beginPath();
+      ctx.arc(ball.x - ball.speedX*i, ball.y - ball.speedY*i, ball.radius+i*2,0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.globalAlpha=1;
+    ctx.translate(ball.x,ball.y);
+    ctx.rotate(Date.now()/50);
+    ctx.beginPath();
+    ctx.arc(0,0,ball.radius,0,Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  } else {
+    ctx.fillStyle=ball.color;
+    ctx.beginPath();
+    ctx.arc(ball.x,ball.y,ball.radius,0,Math.PI*2);
+    ctx.fill();
+  }
+}
+
+// Throw ball
+function throwBall(from, to, ultimate=false){
+  if(ball.active) return;
+  ball.active=true;
+  ball.owner=from;
+  ball.x=from.x+5;
+  ball.y=from.y-5;
+  ball.spinning=ultimate;
+  ball.bounce=0;
+  let dx=to.x-ball.x;
+  let dy=to.y-ball.y;
+  let dist=Math.sqrt(dx*dx+dy*dy);
+  let speed = 4;
+  if(upgrades.fastBall) speed=6;
+  ball.speedX=dx/dist*(ultimate?speed+2:speed);
+  ball.speedY=dy/dist*(ultimate?speed+2:speed);
+  ball.color=ultimate?"cyan":"white";
+}
+
+// Update ball
+function updateBall(){
+  if(!ball.active) return;
+  ball.x+=ball.speedX;
+  ball.y+=ball.speedY;
+
+  // Bounce
+  if(ball.y+ball.radius >= canvas.height-10 && ball.bounce< (upgrades.bouncingBlast?2:1)){
+    ball.speedY*=-0.7;
+    ball.bounce++;
+    ball.y=canvas.height-10-ball.radius;
+  } else {
+    ball.speedY+=gravity*0.3;
+  }
+
+  [player,enemy].forEach(p=>{
+    if(ball.owner!==p && ball.x>p.x && ball.x<p.x+10 && ball.y>p.y && ball.y<p.y+stickmanSize){
+      p.hp -= ball.spinning? (upgrades.doubleTornado?45:30) :10;
+      if(ball.owner===player) coins+=10; // earn coins when hitting enemy
+      resetBall();
+    }
+  });
+
+  if(ball.x<0 || ball.x>canvas.width || ball.y>canvas.height) resetBall();
+}
+
+function resetBall(){
+  ball.active=false;
+  ball.spinning=false;
+  ball.bounce=0;
+  ball.owner=null;
+}
+
+// Update player positions
+function updatePlayer(p){
+  p.x+=p.vx;
+  p.y+=p.vy;
+  p.vy+=gravity;
+  if(p.y>canvas.height-stickmanSize-10){ p.y=canvas.height-stickmanSize-10; p.vy=0; }
+  if(p.x<0) p.x=0;
+  if(p.x>canvas.width-10) p.x=canvas.width-10;
+}
+
+// Enemy AI
+function updateEnemy(){
+  if(enemy.x > player.x) enemy.vx=-2;
+  else enemy.vx=2;
+  if(Math.random()<0.005 && enemy.y>=canvas.height-stickmanSize-10) enemy.vy=-10;
+  if(enemy.attackCooldown<=0){
+    let ultimate = Math.random()<0.3;
+    throwBall(enemy,player,ultimate);
+    enemy.attackCooldown=100+Math.random()*50;
+  } else enemy.attackCooldown--;
+}
+
+// Draw HP and coins
+function drawUI(){
+  ctx.fillStyle="blue";
+  ctx.fillRect(20,20,player.hp*2,20);
+  ctx.fillStyle="red";
+  ctx.fillRect(canvas.width-220,20,enemy.hp*2,20);
+  ctx.fillStyle="gold";
+  ctx.font="18px sans-serif";
+  ctx.fillText("Coins: "+coins, canvas.width/2-30,40);
+}
+
+// Game loop
+function gameLoop(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  drawStickman(player);
+  drawStickman(enemy);
+  drawBall();
+  drawUI();
+  updateBall();
+  updatePlayer(player);
+  updatePlayer(enemy);
+  updateEnemy();
+  requestAnimationFrame(gameLoop);
+}
+
+// Controls
+document.getElementById("jumpBtn").addEventListener("click",()=>{
+  if(player.y>=canvas.height-stickmanSize-10) player.vy=-12;
+});
+document.getElementById("ultimateBtn").addEventListener("click",()=>{
+  throwBall(player, enemy, true);
+});
+
+// Joystick
+const joystick = document.getElementById("joystick");
+const stick = document.getElementById("stick");
+let dragging=false, startX=0;
+
+joystick.addEventListener("touchstart",(e)=>{
+  dragging=true;
+  startX=e.touches[0].clientX;
+});
+joystick.addEventListener("touchmove",(e)=>{
+  if(!dragging) return;
+  let dx=e.touches[0].clientX-startX;
+  if(dx<-50) dx=-50;
+  if(dx>50) dx=50;
+  player.vx=dx/10;
+  stick.style.left=30+dx+"px";
+});
+joystick.addEventListener("touchend",(e)=>{
+  dragging=false;
+  player.vx=0;
+  stick.style.left="30px";
+});
+
+// Shop overlay
+const shopOverlay = document.getElementById("shopOverlay");
+const coinDisplay = document.getElementById("coinDisplay");
+document.getElementById("shopBtn").addEventListener("click",()=>{ shopOverlay.style.display="block"; coinDisplay.textContent=coins; });
+function closeShop(){ shopOverlay.style.display="none"; }
+
+function buyUpgrade(name,cost){
+  if(coins>=cost && !upgrades[name]){
+    coins-=cost;
+    upgrades[name]=true;
+    coinDisplay.textContent=coins;
+    alert(name+" purchased!");
+  } else alert("Not enough coins or already purchased.");
+}
+
+// Start game
+gameLoop();
+</script>
+</body>
+</html>
